@@ -1,0 +1,426 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Whale Sighting Tracker</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.css">
+<link rel="stylesheet" href="https://unpkg.com/leaflet.markercluster@1.5.3/dist/MarkerCluster.Default.css">
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<style>
+  html, body { height: 100%; }
+  #map { height: 100%; width: 100%; }
+  .whale-pin { font-size: 26px; line-height: 1; filter: drop-shadow(0 2px 3px rgba(0,0,0,.4)); }
+  .leaflet-popup-content-wrapper { border-radius: 12px; }
+</style>
+</head>
+<body class="bg-slate-900 text-slate-100 font-sans">
+<div class="h-full flex flex-col md:flex-row">
+
+  <!-- Sidebar -->
+  <aside class="md:w-96 w-full md:h-full max-h-[55vh] md:max-h-none overflow-y-auto bg-gradient-to-b from-sky-900 to-slate-900 border-r border-sky-800 flex-shrink-0">
+    <header class="p-5 pb-3">
+      <h1 class="text-2xl font-bold text-cyan-300">🐋 Whale Sighting Tracker</h1>
+      <p class="text-sm text-sky-200/70">Spot a whale? Log it for the world to see.</p>
+      <div class="mt-3 flex items-center gap-3 flex-wrap">
+        <div id="auth" class="text-sm"></div>
+        <button id="statsBtn" class="px-3 py-1 rounded-full text-xs border border-sky-500 text-sky-100 hover:bg-sky-800">📊 Stats</button>
+      </div>
+    </header>
+
+    <!-- Form -->
+    <form id="form" class="px-5 pb-4 space-y-3">
+      <h2 class="font-semibold text-sky-100">Report a Sighting</h2>
+      <select id="species" required class="w-full rounded-lg bg-sky-950/70 border border-sky-700 p-2 text-sm">
+        <option value="">Select species…</option>
+        <option>Humpback Whale</option>
+        <option>Blue Whale</option>
+        <option>Orca</option>
+        <option>Sperm Whale</option>
+        <option>Gray Whale</option>
+        <option>Other</option>
+      </select>
+      <div class="flex gap-2">
+        <input id="lat" type="number" step="any" min="-90" max="90" placeholder="Latitude" required class="w-1/2 rounded-lg bg-sky-950/70 border border-sky-700 p-2 text-sm">
+        <input id="lng" type="number" step="any" min="-180" max="180" placeholder="Longitude" required class="w-1/2 rounded-lg bg-sky-950/70 border border-sky-700 p-2 text-sm">
+      </div>
+      <p class="text-xs text-cyan-300/80">💡 Or click anywhere on the map to pick coordinates.</p>
+      <button type="button" id="locBtn" class="text-xs underline text-cyan-300">📍 Use my location</button>
+      <textarea id="notes" rows="2" placeholder="Notes (behavior, group size, conditions…)" class="w-full rounded-lg bg-sky-950/70 border border-sky-700 p-2 text-sm"></textarea>
+      <div>
+        <label for="photo" class="block text-xs text-sky-200 mb-1">📷 Photo (optional)</label>
+        <input id="photo" type="file" accept="image/*" class="w-full text-xs text-sky-200 file:mr-3 file:rounded-lg file:border-0 file:bg-sky-800 file:px-3 file:py-1.5 file:text-sky-100">
+        <img id="photoPreview" alt="Photo preview" class="hidden mt-2 h-24 rounded-lg object-cover">
+      </div>
+      <button class="w-full bg-cyan-500 hover:bg-cyan-400 text-slate-900 font-semibold rounded-lg py-2 transition">Add Sighting</button>
+    </form>
+
+    <!-- Filter + feed -->
+    <section class="px-5 pb-6">
+      <div class="flex items-center justify-between mb-2">
+        <h2 class="font-semibold text-sky-100">Recent Sightings</h2>
+        <span id="count" class="text-xs text-sky-300"></span>
+      </div>
+      <div id="filters" class="flex flex-wrap gap-2 mb-3"></div>
+      <input id="search" type="search" placeholder="Search notes, species or user…" class="w-full mb-2 rounded-lg bg-sky-950/70 border border-sky-700 p-2 text-sm">
+      <div class="flex items-center gap-2 mb-3 text-xs text-sky-200">
+        <input id="dateFrom" type="date" aria-label="From date" class="flex-1 min-w-0 rounded-lg bg-sky-950/70 border border-sky-700 p-1.5 [color-scheme:dark]">
+        <span>to</span>
+        <input id="dateTo" type="date" aria-label="To date" class="flex-1 min-w-0 rounded-lg bg-sky-950/70 border border-sky-700 p-1.5 [color-scheme:dark]">
+        <button type="button" id="clearFilters" class="underline text-cyan-300">Clear</button>
+      </div>
+      <ul id="feed" class="space-y-2"></ul>
+    </section>
+  </aside>
+
+  <!-- Map -->
+  <main class="flex-1 min-h-[45vh] relative">
+    <div id="map"></div>
+  </main>
+</div>
+
+<div id="statsModal" class="hidden fixed inset-0 z-[2000] bg-black/60 flex items-center justify-center p-4">
+  <div class="bg-sky-950 border border-sky-700 rounded-2xl p-5 w-full max-w-3xl max-h-[90vh] overflow-y-auto">
+    <div class="flex justify-between items-center mb-4">
+      <h2 class="text-lg font-semibold text-cyan-300">📊 Sighting Statistics</h2>
+      <button id="statsClose" class="text-sky-300 text-xl leading-none" aria-label="Close">✕</button>
+    </div>
+    <div id="statCards" class="grid grid-cols-3 gap-3 mb-4 text-center"></div>
+    <div class="grid md:grid-cols-2 gap-4">
+      <div class="bg-sky-900/40 rounded-xl p-3"><h3 class="text-sm text-sky-200 mb-2">Sightings by species</h3><div class="relative h-56"><canvas id="speciesChart"></canvas></div></div>
+      <div class="bg-sky-900/40 rounded-xl p-3"><h3 class="text-sm text-sky-200 mb-2">Sightings per month</h3><div class="relative h-56"><canvas id="monthChart"></canvas></div></div>
+    </div>
+    <div class="mt-4"><h3 class="text-sm text-sky-200 mb-2">Top contributors</h3><ol id="topList" class="text-sm text-sky-100 space-y-1 list-decimal list-inside"></ol></div>
+  </div>
+</div>
+
+<div id="authModal" class="hidden fixed inset-0 z-[2000] bg-black/60 flex items-center justify-center p-4">
+  <form id="authForm" class="bg-sky-950 border border-sky-700 rounded-2xl p-6 w-full max-w-sm space-y-3">
+    <h2 id="authTitle" class="text-lg font-semibold text-cyan-300">Log in</h2>
+    <input id="username" required minlength="3" maxlength="20" pattern="[A-Za-z0-9_]+" placeholder="Username" autocomplete="username" class="w-full rounded-lg bg-sky-900/70 border border-sky-700 p-2 text-sm">
+    <input id="password" type="password" required minlength="8" maxlength="72" placeholder="Password (8+ characters)" class="w-full rounded-lg bg-sky-900/70 border border-sky-700 p-2 text-sm">
+    <p id="authError" class="hidden text-sm text-red-300"></p>
+    <button id="authSubmit" class="w-full bg-cyan-500 hover:bg-cyan-400 text-slate-900 font-semibold rounded-lg py-2">Log in</button>
+    <div class="flex justify-between text-xs">
+      <button type="button" id="authSwitch" class="text-cyan-300 underline">Create an account</button>
+      <button type="button" id="authCancel" class="text-sky-300">Cancel</button>
+    </div>
+  </form>
+</div>
+
+<script>
+const FILTERS = ['All', 'Humpback Whale', 'Blue Whale', 'Orca'];
+const EMOJI = { 'Humpback Whale': '🐋', 'Blue Whale': '🐳', 'Orca': '🦈' };
+
+// ---- State (loaded from the API) ----
+let sightings = [];
+let activeFilter = 'All';
+const markers = {};
+let pickMarker = null;
+
+// ---- Map ----
+const map = L.map('map', { worldCopyJump: true }).setView([20, 0], 2);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 18,
+  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
+}).addTo(map);
+
+const cluster = L.markerClusterGroup({ maxClusterRadius: 50 });
+map.addLayer(cluster);
+
+map.on('click', e => {
+  const lat = +e.latlng.lat.toFixed(4);
+  const lng = +(((e.latlng.lng + 540) % 360) - 180).toFixed(4);
+  document.getElementById('lat').value = lat;
+  document.getElementById('lng').value = lng;
+  if (pickMarker) map.removeLayer(pickMarker);
+  pickMarker = L.circleMarker([lat, lng], { radius: 8, color: '#06b6d4', fillColor: '#22d3ee', fillOpacity: .6 })
+    .addTo(map).bindTooltip('New sighting location').openTooltip();
+});
+
+function esc(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function fmtTime(ts) {
+  const dt = new Date(ts);
+  return isNaN(dt) ? ts : dt.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+}
+function popupHtml(s) {
+  return `<div style="min-width:150px">${s.photo ? `<img src="${esc(s.photo)}" alt="Sighting photo" style="width:200px;height:140px;object-fit:cover;border-radius:8px;margin-bottom:6px;display:block">` : ''}
+    <strong style="font-size:15px">${esc(s.species)}</strong><br>
+    <span style="color:#555">📅 ${esc(fmtTime(s.timestamp))}</span>
+    <p style="margin:6px 0 4px">${esc(s.notes || 'No notes.')}</p>
+    <span style="color:#777;font-size:12px">by ${esc(s.username || 'guest')}</span></div>`;
+}
+function makeIcon(species) {
+  return L.divIcon({
+    className: '', html: `<div class="whale-pin">${EMOJI[species] || '🐋'}</div>`,
+    iconSize: [28, 28], iconAnchor: [14, 14], popupAnchor: [0, -12]
+  });
+}
+
+// ---- Rendering ----
+function matches(s) {
+  if (activeFilter !== 'All' && s.species !== activeFilter) return false;
+  const from = $('dateFrom').value, to = $('dateTo').value, text = $('search').value.trim().toLowerCase();
+  const t = new Date(s.timestamp);
+  if (from && t < new Date(from + 'T00:00:00')) return false;
+  if (to && t > new Date(to + 'T23:59:59.999')) return false;
+  if (text && !`${s.species} ${s.notes} ${s.username || ''}`.toLowerCase().includes(text)) return false;
+  return true;
+}
+function clearFilters() {
+  activeFilter = 'All';
+  $('search').value = ''; $('dateFrom').value = ''; $('dateTo').value = '';
+  renderFilters();
+}
+function showSighting(s) {
+  const m = markers[s.id];
+  if (!m) return;
+  cluster.zoomToShowLayer(m, () => { map.panTo([s.lat, s.lng]); m.openPopup(); });
+}
+
+function render() {
+  // map pins
+  cluster.clearLayers();
+  for (const k in markers) delete markers[k];
+  const visible = sightings.filter(matches);
+  visible.forEach(s => {
+    markers[s.id] = L.marker([s.lat, s.lng], { icon: makeIcon(s.species) })
+      .bindPopup(popupHtml(s));
+    cluster.addLayer(markers[s.id]);
+  });
+
+  // feed
+  const feed = document.getElementById('feed');
+  const sorted = visible.slice().sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+  feed.innerHTML = sorted.length ? '' : '<li class="text-sm text-sky-300/70">No sightings for this filter yet.</li>';
+  sorted.forEach(s => {
+    const li = document.createElement('li');
+    li.className = 'p-3 rounded-xl bg-sky-950/60 border border-sky-800 hover:border-cyan-400 cursor-pointer transition';
+    li.innerHTML = `<div class="flex justify-between items-start">
+        <span class="font-medium text-cyan-200">${EMOJI[s.species] || '🐋'} ${esc(s.species)}</span>
+        <span class="text-xs text-sky-300">${esc(fmtTime(s.timestamp))}</span></div>
+      <p class="text-xs text-sky-100/80 mt-1">${esc(s.notes || 'No notes.')}</p>
+      ${s.photo ? `<img src="${esc(s.photo)}" alt="" loading="lazy" class="mt-2 w-full h-28 object-cover rounded-lg">` : ''}
+      <div class="flex justify-between items-center mt-1 text-[11px] text-sky-400">
+        <span>${s.lat.toFixed(2)}, ${s.lng.toFixed(2)} · by ${esc(s.username || 'guest')}</span>
+        ${currentUser && s.userId === currentUser.id ? '<button data-del class="text-red-300 hover:text-red-200">Delete</button>' : ''}</div>`;
+    const del = li.querySelector('[data-del]');
+    if (del) del.onclick = async ev => {
+      ev.stopPropagation();
+      if (!confirm('Delete this sighting?')) return;
+      try { await api('/api/sightings/' + s.id, { method: 'DELETE' }); sightings = sightings.filter(x => x.id !== s.id); render(); }
+      catch (err) { alert(err.message); }
+    };
+    li.onclick = () => showSighting(s);
+    feed.appendChild(li);
+  });
+  document.getElementById('count').textContent = `${visible.length} shown / ${sightings.length} total`;
+}
+
+function renderFilters() {
+  const box = document.getElementById('filters');
+  box.innerHTML = '';
+  FILTERS.forEach(f => {
+    const b = document.createElement('button');
+    b.textContent = f;
+    b.className = 'px-3 py-1 rounded-full text-xs border transition ' +
+      (f === activeFilter ? 'bg-cyan-400 text-slate-900 border-cyan-400 font-semibold'
+                          : 'border-sky-600 text-sky-200 hover:bg-sky-800');
+    b.onclick = () => { activeFilter = f; renderFilters(); render(); };
+    box.appendChild(b);
+  });
+}
+
+// ---- Auth ----
+let currentUser = null, authMode = 'login';
+const $ = id => document.getElementById(id);
+
+async function api(url, opts = {}) {
+  const res = await fetch(url, { headers: { 'Content-Type': 'application/json' }, ...opts });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Request failed.');
+  return data;
+}
+function renderAuth() {
+  const box = $('auth');
+  if (currentUser) {
+    box.innerHTML = `<span class="text-sky-100">Signed in as <b>${esc(currentUser.username)}</b></span>
+      <button id="logoutBtn" class="ml-2 text-xs underline text-cyan-300">Log out</button>`;
+    $('logoutBtn').onclick = async () => {
+      try { await api('/api/logout', { method: 'POST' }); } catch {}
+      currentUser = null; renderAuth(); render();
+    };
+  } else {
+    box.innerHTML = '<button id="loginBtn" class="px-3 py-1 rounded-full text-xs border border-cyan-400 text-cyan-200 hover:bg-sky-800">Log in / Sign up</button>';
+    $('loginBtn').onclick = () => openAuth('login');
+  }
+}
+function openAuth(mode) {
+  authMode = mode;
+  const login = mode === 'login';
+  $('authTitle').textContent = login ? 'Log in' : 'Create account';
+  $('authSubmit').textContent = login ? 'Log in' : 'Sign up';
+  $('authSwitch').textContent = login ? 'Create an account' : 'I already have an account';
+  $('password').autocomplete = login ? 'current-password' : 'new-password';
+  $('authError').classList.add('hidden');
+  $('authModal').classList.remove('hidden');
+  $('username').focus();
+}
+$('authSwitch').onclick = () => openAuth(authMode === 'login' ? 'register' : 'login');
+$('authCancel').onclick = () => $('authModal').classList.add('hidden');
+$('authForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  try {
+    currentUser = await api('/api/' + authMode, {
+      method: 'POST',
+      body: JSON.stringify({ username: $('username').value.trim(), password: $('password').value })
+    });
+    $('authModal').classList.add('hidden');
+    $('authForm').reset();
+    renderAuth(); render();
+  } catch (err) {
+    $('authError').textContent = err.message;
+    $('authError').classList.remove('hidden');
+  }
+});
+
+// ---- Photo helpers ----
+// Shrinks the picture to max 1280px and re-encodes it as JPEG (this also removes hidden EXIF data such as GPS).
+async function resizeImage(file, maxSide = 1280) {
+  if (file.size > 15 * 1024 * 1024) throw new Error('Photo is too big (max 15 MB).');
+  let bmp;
+  try { bmp = await createImageBitmap(file); }
+  catch { throw new Error('Could not read that image. Try a JPG or PNG.'); }
+  const scale = Math.min(1, maxSide / Math.max(bmp.width, bmp.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(bmp.width * scale);
+  c.height = Math.round(bmp.height * scale);
+  c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', 0.8);
+}
+$('photo').addEventListener('change', () => {
+  const f = $('photo').files[0], img = $('photoPreview');
+  if (f) { img.src = URL.createObjectURL(f); img.classList.remove('hidden'); }
+  else img.classList.add('hidden');
+});
+
+// ---- Search, date range & location ----
+['search', 'dateFrom', 'dateTo'].forEach(id => $(id).addEventListener('input', render));
+$('clearFilters').onclick = () => { clearFilters(); render(); };
+$('locBtn').onclick = () => {
+  if (!navigator.geolocation) return alert('Geolocation is not supported by this browser.');
+  navigator.geolocation.getCurrentPosition(pos => {
+    const lat = +pos.coords.latitude.toFixed(4), lng = +pos.coords.longitude.toFixed(4);
+    $('lat').value = lat; $('lng').value = lng;
+    if (pickMarker) map.removeLayer(pickMarker);
+    pickMarker = L.circleMarker([lat, lng], { radius: 8, color: '#06b6d4', fillColor: '#22d3ee', fillOpacity: .6 })
+      .addTo(map).bindTooltip('Your location').openTooltip();
+    map.setView([lat, lng], 8);
+  }, () => alert('Could not get your location. Allow location access for this site and try again.'));
+};
+
+// ---- Stats dashboard ----
+function fillMonths(rows) {
+  if (!rows.length) return rows;
+  const byKey = Object.fromEntries(rows.map(r => [r.month, r.count]));
+  let [y, m] = rows[0].month.split('-').map(Number);
+  const [ey, em] = rows[rows.length - 1].month.split('-').map(Number);
+  const out = [];
+  while (y < ey || (y === ey && m <= em)) {
+    const key = `${y}-${String(m).padStart(2, '0')}`;
+    out.push({ month: key, count: byKey[key] || 0 });
+    if (++m > 12) { m = 1; y++; }
+  }
+  return out;
+}
+let speciesChart, monthChart;
+async function openStats() {
+  $('statsModal').classList.remove('hidden');
+  try {
+    const d = await api('/api/stats');
+    $('statCards').innerHTML = [['Total sightings', d.total], ['Species logged', d.bySpecies.length], ['Registered users', d.users]]
+      .map(([label, v]) => `<div class="bg-sky-900/50 rounded-xl p-3"><div class="text-2xl font-bold text-cyan-300">${v}</div><div class="text-xs text-sky-200">${label}</div></div>`).join('');
+    $('topList').innerHTML = d.topContributors.length
+      ? d.topContributors.map(u => `<li>${esc(u.username)} <span class="text-sky-300">(${u.count})</span></li>`).join('')
+      : '<li class="list-none text-sky-300/70">No user sightings yet.</li>';
+    if (typeof Chart === 'undefined') return;
+    const months = fillMonths(d.byMonth);
+    const tick = '#bae6fd';
+    const opts = {
+      responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } },
+      scales: {
+        x: { ticks: { color: tick }, grid: { color: 'rgba(125,211,252,.15)' } },
+        y: { beginAtZero: true, ticks: { color: tick, precision: 0 }, grid: { color: 'rgba(125,211,252,.15)' } }
+      }
+    };
+    if (speciesChart) speciesChart.destroy();
+    speciesChart = new Chart($('speciesChart'), {
+      type: 'bar',
+      data: { labels: d.bySpecies.map(x => x.species), datasets: [{ data: d.bySpecies.map(x => x.count), backgroundColor: '#22d3ee' }] },
+      options: opts
+    });
+    if (monthChart) monthChart.destroy();
+    monthChart = new Chart($('monthChart'), {
+      type: 'line',
+      data: { labels: months.map(x => x.month), datasets: [{ data: months.map(x => x.count), borderColor: '#38bdf8', backgroundColor: 'rgba(56,189,248,.2)', fill: true, tension: 0.3 }] },
+      options: opts
+    });
+  } catch (err) {
+    $('statCards').innerHTML = '<p class="col-span-3 text-red-300 text-sm">Could not load stats. Is the server running?</p>';
+  }
+}
+$('statsBtn').onclick = openStats;
+$('statsClose').onclick = () => $('statsModal').classList.add('hidden');
+$('statsModal').addEventListener('click', e => { if (e.target.id === 'statsModal') e.target.classList.add('hidden'); });
+
+// ---- Form ----
+$('form').addEventListener('submit', async e => {
+  e.preventDefault();
+  if (!currentUser) { openAuth('login'); return; }
+  const form = e.target;
+  const lat = parseFloat($('lat').value), lng = parseFloat($('lng').value);
+  if (isNaN(lat) || isNaN(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+    alert('Please enter valid coordinates or click the map.');
+    return;
+  }
+  const btn = form.querySelector('button:not([type="button"])');
+  btn.disabled = true;
+  try {
+    const file = $('photo').files[0];
+    const photo = file ? await resizeImage(file) : undefined;
+    const s = await api('/api/sightings', {
+      method: 'POST',
+      body: JSON.stringify({ species: $('species').value, lat, lng, notes: $('notes').value.trim(), photo })
+    });
+    sightings.unshift(s);
+    if (!matches(s)) clearFilters();
+    render();
+    if (pickMarker) { map.removeLayer(pickMarker); pickMarker = null; }
+    showSighting(s);
+    form.reset();
+    $('photoPreview').classList.add('hidden');
+  } catch (err) {
+    if (/log in/i.test(err.message)) { currentUser = null; renderAuth(); openAuth('login'); }
+    else alert(err.message);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+(async function init() {
+  renderFilters();
+  currentUser = await api('/api/me').catch(() => null);
+  try { sightings = await api('/api/sightings'); }
+  catch { alert('Could not load sightings. Is the server running?'); }
+  renderAuth();
+  render();
+})();
+</script>
+</body>
+</html>
