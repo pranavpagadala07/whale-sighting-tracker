@@ -93,7 +93,13 @@ function setSession(res, user) {
   });
 }
 function auth(req, res, next) {
-  try { req.user = jwt.verify(req.cookies.token, SECRET); } catch { req.user = null; }
+  req.user = null;
+  try {
+    const p = jwt.verify(req.cookies.token, SECRET);
+    // the account must still exist (the database can be reset on a free host while the cookie lives on)
+    const u = db.prepare('SELECT id, username FROM users WHERE id = ?').get(p.id);
+    if (u && u.username === p.username) req.user = { id: u.id, username: u.username };
+  } catch {}
   next();
 }
 function requireAuth(req, res, next) {
