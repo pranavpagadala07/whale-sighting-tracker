@@ -2,9 +2,9 @@
 
 A full-stack web app where users report whale sightings on an interactive world map.
 
-**Live demo:** _add your Render link here_
+**Live demo:** https://whale-sighting-tracker.onrender.com/
 
-![screenshot](docs/screenshot.png) <!-- add a screenshot of your app -->
+> Hosted on Render's free plan: the first visit after a quiet period can take about a minute to wake the server, and demo data resets when it restarts.
 
 ## Features
 - Interactive Leaflet map (OpenStreetMap) with marker clustering and clickable popups
